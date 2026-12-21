@@ -1,0 +1,143 @@
+name: Sebastian Download - Forense e Modificacao
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'URL publica do APK original'
+        required: false
+        default: 'https://vercel-deploy-omega-rosy.vercel.app/original.apk'
+      apk_sha256:
+        description: 'SHA-256 esperado do APK original'
+        required: false
+        default: 'eb431291a384f77e7559ae2d4571e6461b01ceb1c70bafe4c475d05925c7f921'
+
+permissions:
+  contents: write
+
+jobs:
+  forense:
+    name: Analise forense do APK original
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Baixar APK original e validar SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          curl -sL --max-time 300 -o work/original.apk "${{ inputs.apk_url }}"
+          ACTUAL=$(sha256sum work/original.apk | cut -d' ' -f1)
+          echo "SHA-256 obtido:   $ACTUAL"
+          echo "SHA-256 esperado: ${{ inputs.apk_sha256 }}"
+          if [ "$ACTUAL" != "${{ inputs.apk_sha256 }}" ]; then
+            echo "ERRO: SHA-256 nao confere"; exit 1
+          fi
+          echo "OK: APK original integro"
+          unzip -t work/original.apk | tail -2
+          ls -la work/original.apk
+
+      - name: Baixar ferramentas (apktool)
+        run: |
+          set -euo pipefail
+          cd work
+          curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          ls -la apktool.jar
+          java -jar apktool.jar --version
+
+      - name: Descompactar APK com apktool
+        run: |
+          set -euo pipefail
+          cd work
+          java -Xmx4g -jar apktool.jar d -f original.apk -o decodificado 2>&1 | tail -5
+          echo "=== estrutura ==="
+          ls decodificado/
+          echo "=== DEX ==="
+          ls -la decodificado/*.dex
+          echo "=== apktool.yml ==="
+          cat decodificado/apktool.yml | head -30
+
+      - name: Inventario do APK
+        run: |
+          set -euo pipefail
+          mkdir -p relatorio
+          cd work
+          {
+            echo "# Inventario do APK original"
+            echo
+            echo "## Hash"
+            echo '```'
+            sha256sum original.apk
+            ls -la original.apk
+            echo '```'
+            echo
+            echo "## Metadados (apktool.yml)"
+            echo '```'
+            cat decodificado/apktool.yml
+            echo '```'
+            echo
+            echo "## Manifest (resumo)"
+            echo '```xml'
+            head -60 decodificado/AndroidManifest.xml
+            echo '```'
+            echo
+            echo "## DEX"
+            echo '```'
+            ls -la decodificado/*.dex
+            echo '```'
+            echo
+            echo "## Contagem de arquivos"
+            echo '```'
+            unzip -l original.apk | tail -1
+            echo '```'
+          } > ../relatorio/01-inventario.md
+          cat ../relatorio/01-inventario.md | head -40
+
+      - name: Localizar mecanismo de controle de acesso
+        run: |
+          set -euo pipefail
+          cd work
+          {
+            echo "# Mecanismo de controle de acesso (premium/vip)"
+            echo
+            echo "## Strings de recurso relacionadas"
+            echo '```'
+            grep -nE 'premium|Premium|vip|VIP|upgrade|Upgrade|unlock|Unlock|subscribe|Subscribe|limit|Limit|batch|Batch' decodificado/res/values/strings.xml || echo '(nenhuma)'
+            echo '```'
+            echo
+            echo "## Activities no manifest relacionadas"
+            echo '```'
+            grep -nE 'premium|Premium|vip|Vip|upgrade|Upgrade|plan|Plan|subscription|Subscription|purchase|Purchase' decodificado/AndroidManifest.xml || echo '(nenhuma)'
+            echo '```'
+            echo
+            echo "## Layouts candidatos"
+            echo '```'
+            ls decodificado/res/layout/ | grep -iE 'premium|vip|upgrade|plan|subscription|purchase|paywall' || echo '(nenhum)'
+            echo '```'
+            echo
+            echo "## Drawables relacionados"
+            echo '```'
+            ls decodificado/res/drawable*/ 2>/dev/null | grep -iE 'vip|premium|crown|diamond|lock|star' | sort -u || echo '(nenhum)'
+            echo '```'
+          } > ../relatorio/02-controle-acesso.md
+          cat ../relatorio/02-controle-acesso.md
+
+      - name: Commit do relatorio de analise
+        run: |
+          set -euo pipefail
+          git config user.name "sebastian-bot"
+          git config user.email "sebastian-bot@users.noreply.github.com"
+          mkdir -p docs
+          cp relatorio/01-inventario.md docs/
+          cp relatorio/02-controle-acesso.md docs/
+          git add docs/
+          git commit -m "forense: inventario e mapeamento do controle de acesso" || echo "nada a commitar"
+          git push origin HEAD:main
