@@ -1,0 +1,19 @@
+# Arvore de arquivos decodificados
+```
+work/decodificado
+work/decodificado/AndroidManifest.xml
+work/decodificado/META-INF
+work/decodificado/apktool.yml
+work/decodificado/assets
+work/decodificado/kotlin
+work/decodificado/original
+work/decodificado/res
+work/decodificado/smali
+work/decodificado/smali_classes2
+work/decodificado/smali_classes3
+work/decodificado/smali_classes4
+work/decodificado/smali_classes5
+work/decodificado/smali_classes6
+work/decodificado/smali_classes7
+work/decodificado/unknown
+```
