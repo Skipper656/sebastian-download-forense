@@ -15,11 +15,15 @@ on:
 permissions:
   contents: write
 
+env:
+  APK_URL: ${{ inputs.apk_url }}
+  APK_SHA: ${{ inputs.apk_sha256 }}
+
 jobs:
   forense:
     name: Analise forense do APK original
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,24 +37,19 @@ jobs:
       - name: Baixar APK original e validar SHA-256
         run: |
           set -euo pipefail
-          mkdir -p work
-          echo "Baixando de: ${{ inputs.apk_url }}"
-          curl -sL --max-time 300 -o work/original.apk "${{ inputs.apk_url }}" || {
-            echo "ERRO: falha no curl"; mkdir -p docs; echo "ERRO: falha no download" > docs/ERRO.txt; exit 1; }
+          mkdir -p work relatorio
+          curl -sL --max-time 300 -o work/original.apk "$APK_URL"
           ls -la work/original.apk
           ACTUAL=$(sha256sum work/original.apk | cut -d' ' -f1)
           echo "SHA-256 obtido:   $ACTUAL"
-          echo "SHA-256 esperado: ${{ inputs.apk_sha256 }}"
-          if [ "$ACTUAL" != "${{ inputs.apk_sha256 }}" ]; then
-            mkdir -p docs
-            echo "ERRO: SHA-256 nao confere. Obtido=$ACTUAL Esperado=${{ inputs.apk_sha256 }}" > docs/ERRO.txt
+          echo "SHA-256 esperado: $APK_SHA"
+          if [ "$ACTUAL" != "$APK_SHA" ]; then
             echo "ERRO: SHA-256 nao confere"; exit 1
           fi
           echo "OK: APK original integro"
           unzip -t work/original.apk | tail -2
-          ls -la work/original.apk
 
-      - name: Baixar ferramentas (apktool)
+      - name: Baixar apktool
         run: |
           set -euo pipefail
           cd work
@@ -58,84 +57,169 @@ jobs:
           ls -la apktool.jar
           java -jar apktool.jar --version
 
-      - name: Descompactar APK com apktool
+      - name: Descompactar APK (apktool)
         run: |
           set -euo pipefail
           cd work
-          java -Xmx4g -jar apktool.jar d -f original.apk -o decodificado 2>&1 | tail -5
-          echo "=== estrutura ==="
+          java -Xmx6g -jar apktool.jar d -f original.apk -o decodificado
+          echo "=== raiz ==="
           ls decodificado/
-          echo "=== DEX ==="
-          ls -la decodificado/*.dex
+          echo "=== DEX/smali dirs ==="
+          ls -d decodificado/smali* 2>/dev/null
           echo "=== apktool.yml ==="
-          cat decodificado/apktool.yml | head -30
+          cat decodificado/apktool.yml
 
-      - name: Inventario do APK
+      - name: Inventario
         run: |
           set -euo pipefail
-          mkdir -p relatorio
           cd work
           {
-            echo "# Inventario do APK original"
+            echo "# 01 - Inventario do APK original"
             echo
-            echo "## Hash"
+            echo "## Hash e tamanho"
             echo '```'
             sha256sum original.apk
             ls -la original.apk
             echo '```'
             echo
-            echo "## Metadados (apktool.yml)"
-            echo '```'
+            echo "## Metadados"
+            echo '```yaml'
             cat decodificado/apktool.yml
             echo '```'
             echo
-            echo "## Manifest (resumo)"
+            echo "## Manifest"
             echo '```xml'
-            head -60 decodificado/AndroidManifest.xml
+            cat decodificado/AndroidManifest.xml
             echo '```'
             echo
-            echo "## DEX"
+            echo "## Diretorios smali (DEX)"
             echo '```'
-            ls -la decodificado/*.dex
+            ls -d decodificado/smali* 2>/dev/null
             echo '```'
             echo
-            echo "## Contagem de arquivos"
+            echo "## Total de arquivos no APK"
             echo '```'
             unzip -l original.apk | tail -1
             echo '```'
           } > ../relatorio/01-inventario.md
-          cat ../relatorio/01-inventario.md | head -40
+          wc -l ../relatorio/01-inventario.md
 
-      - name: Localizar mecanismo de controle de acesso
+      - name: Mapear controle de acesso (strings e recursos)
         run: |
           set -euo pipefail
           cd work
           {
-            echo "# Mecanismo de controle de acesso (premium/vip)"
+            echo "# 02 - Mapeamento do controle de acesso"
             echo
-            echo "## Strings de recurso relacionadas"
+            echo "## Strings premium/vip/upgrade/limit"
             echo '```'
-            grep -nE 'premium|Premium|vip|VIP|upgrade|Upgrade|unlock|Unlock|subscribe|Subscribe|limit|Limit|batch|Batch' decodificado/res/values/strings.xml || echo '(nenhuma)'
+            grep -nE 'premium|Premium|PREMIUM|vip|Vip|VIP|upgrade|Upgrade|unlock|Unlock|subscribe|Subscribe' \
+              decodificado/res/values/strings.xml 2>/dev/null | head -200 || echo '(nenhuma)'
             echo '```'
             echo
-            echo "## Activities no manifest relacionadas"
+            echo "## Strings de limite/batch"
             echo '```'
-            grep -nE 'premium|Premium|vip|Vip|upgrade|Upgrade|plan|Plan|subscription|Subscription|purchase|Purchase' decodificado/AndroidManifest.xml || echo '(nenhuma)'
+            grep -nE 'limit|Limit|batch|Batch|quota|Quota|maximum|Maximum' \
+              decodificado/res/values/strings.xml 2>/dev/null | head -150 || echo '(nenhuma)'
+            echo '```'
+            echo
+            echo "## Activities relacionadas no manifest"
+            echo '```'
+            grep -nE 'premium|Premium|vip|Vip|upgrade|Upgrade|plan|Plan|subscription|Subscription|purchase|Purchase' \
+              decodificado/AndroidManifest.xml 2>/dev/null || echo '(nenhuma)'
             echo '```'
             echo
             echo "## Layouts candidatos"
             echo '```'
-            ls decodificado/res/layout/ | grep -iE 'premium|vip|upgrade|plan|subscription|purchase|paywall' || echo '(nenhum)'
+            ls decodificado/res/layout/ 2>/dev/null | grep -iE 'premium|vip|upgrade|plan|subscription|purchase|paywall|dialog' || echo '(nenhum)'
             echo '```'
             echo
-            echo "## Drawables relacionados"
+            echo "## Drawables vip/premium"
             echo '```'
-            ls decodificado/res/drawable*/ 2>/dev/null | grep -iE 'vip|premium|crown|diamond|lock|star' | sort -u || echo '(nenhum)'
+            find decodificado/res -type d -name 'drawable*' -exec ls {} \; 2>/dev/null | grep -iE 'vip|premium|crown|diamond|lock' | sort -u || echo '(nenhum)'
             echo '```'
           } > ../relatorio/02-controle-acesso.md
-          cat ../relatorio/02-controle-acesso.md
+          wc -l ../relatorio/02-controle-acesso.md
 
-      - name: Commit do relatorio de analise
+      - name: Mapear classes de billing e entitlement
+        run: |
+          set -euo pipefail
+          cd work
+          {
+            echo "# 03 - Classes de billing e entitlement (smali)"
+            echo
+            echo "## Pacotes purchase2"
+            echo '```'
+            find decodificado -type d -name 'purchase2' 2>/dev/null
+            echo '```'
+            echo
+            echo "## Arquivos em purchase2"
+            echo '```'
+            find decodificado -path '*purchase2*' -name '*.smali' 2>/dev/null | sort
+            echo '```'
+            echo
+            echo "## Classes com isPremium/isVip/hasPremium"
+            echo '```'
+            grep -rl -E 'isPremium|hasPremium|isVip|hasVip|isPro\b' decodificado/smali* 2>/dev/null | head -80 || echo '(nenhuma)'
+            echo '```'
+            echo
+            echo "## Metodos que retornam boolean e citam premium/vip/entitlement"
+            echo '```'
+            grep -rn -E '\.method.*(isPremium|isVip|hasPremium|hasEntitlement|isEntitled)' decodificado/smali* 2>/dev/null | head -80 || echo '(nenhum)'
+            echo '```'
+            echo
+            echo "## Pacote upgrade"
+            echo '```'
+            find decodificado -path '*android/upgrade*' -name '*.smali' 2>/dev/null | sort | head -60
+            echo '```'
+            echo
+            echo "## Billing client presente?"
+            echo '```'
+            find decodificado -path '*billingclient*' -name '*.smali' 2>/dev/null | head -20
+            echo '```'
+          } > ../relatorio/03-billing.md
+          wc -l ../relatorio/03-billing.md
+
+      - name: Localizar EntitlementManager e fluxo de verificacao
+        run: |
+          set -euo pipefail
+          cd work
+          {
+            echo "# 04 - EntitlementManager e fluxo de verificacao"
+            echo
+            echo "## Arquivos EntitlementManager"
+            echo '```'
+            find decodificado -name 'EntitlementManager*' 2>/dev/null | sort
+            echo '```'
+            echo
+            echo "## Metodos publicos de EntitlementManager"
+            echo '```'
+            for f in $(find decodificado -name 'EntitlementManager*.smali' 2>/dev/null); do
+              echo "--- $f"
+              grep -n '\.method' "$f" | head -40
+            done
+            echo '```'
+            echo
+            echo "## EntitlementsBean"
+            echo '```'
+            find decodificado -name 'EntitlementsBean*' 2>/dev/null
+            for f in $(find decodificado -name 'EntitlementsBean*.smali' 2>/dev/null); do
+              echo "--- $f"
+              grep -n '\.method\|\.field' "$f" | head -40
+            done
+            echo '```'
+            echo
+            echo "## ServerReceiptChecker"
+            echo '```'
+            for f in $(find decodificado -name 'ServerReceiptChecker*.smali' 2>/dev/null); do
+              echo "--- $f"
+              grep -n '\.method' "$f" | head -30
+            done
+            echo '```'
+          } > ../relatorio/04-entitlement.md
+          wc -l ../relatorio/04-entitlement.md
+
+      - name: Publicar relatorios
         if: always()
         run: |
           set -euo pipefail
@@ -144,11 +228,11 @@ jobs:
           mkdir -p docs
           cp relatorio/*.md docs/ 2>/dev/null || true
           if [ -d work/decodificado ]; then
-            echo "# Arvore de arquivos decodificados" > docs/03-arvore.md
-            echo '```' >> docs/03-arvore.md
-            find work/decodificado -maxdepth 1 | sort >> docs/03-arvore.md
-            echo '```' >> docs/03-arvore.md
+            echo "# Arvore" > docs/00-arvore.md
+            echo '```' >> docs/00-arvore.md
+            ls -la work/decodificado >> docs/00-arvore.md
+            echo '```' >> docs/00-arvore.md
           fi
           git add -A docs/ || true
-          git commit -m "forense: relatorios de analise" || echo "nada a commitar"
+          git commit -m "forense: relatorios" || echo "nada a commitar"
           git push origin HEAD:main || echo "PUSH FALHOU"
