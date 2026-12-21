@@ -34,11 +34,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work
-          curl -sL --max-time 300 -o work/original.apk "${{ inputs.apk_url }}"
+          echo "Baixando de: ${{ inputs.apk_url }}"
+          curl -sL --max-time 300 -o work/original.apk "${{ inputs.apk_url }}" || {
+            echo "ERRO: falha no curl"; mkdir -p docs; echo "ERRO: falha no download" > docs/ERRO.txt; exit 1; }
+          ls -la work/original.apk
           ACTUAL=$(sha256sum work/original.apk | cut -d' ' -f1)
           echo "SHA-256 obtido:   $ACTUAL"
           echo "SHA-256 esperado: ${{ inputs.apk_sha256 }}"
           if [ "$ACTUAL" != "${{ inputs.apk_sha256 }}" ]; then
+            mkdir -p docs
+            echo "ERRO: SHA-256 nao confere. Obtido=$ACTUAL Esperado=${{ inputs.apk_sha256 }}" > docs/ERRO.txt
             echo "ERRO: SHA-256 nao confere"; exit 1
           fi
           echo "OK: APK original integro"
@@ -131,13 +136,19 @@ jobs:
           cat ../relatorio/02-controle-acesso.md
 
       - name: Commit do relatorio de analise
+        if: always()
         run: |
           set -euo pipefail
           git config user.name "sebastian-bot"
           git config user.email "sebastian-bot@users.noreply.github.com"
           mkdir -p docs
-          cp relatorio/01-inventario.md docs/
-          cp relatorio/02-controle-acesso.md docs/
-          git add docs/
-          git commit -m "forense: inventario e mapeamento do controle de acesso" || echo "nada a commitar"
-          git push origin HEAD:main
+          cp relatorio/*.md docs/ 2>/dev/null || true
+          if [ -d work/decodificado ]; then
+            echo "# Arvore de arquivos decodificados" > docs/03-arvore.md
+            echo '```' >> docs/03-arvore.md
+            find work/decodificado -maxdepth 1 | sort >> docs/03-arvore.md
+            echo '```' >> docs/03-arvore.md
+          fi
+          git add -A docs/ || true
+          git commit -m "forense: relatorios de analise" || echo "nada a commitar"
+          git push origin HEAD:main || echo "PUSH FALHOU"
