@@ -29,7 +29,11 @@ jobs:
           test -s dist/SebastianDownload.apk
           mkdir -p work/decompiled analysis/runtime
           sha256sum dist/SebastianDownload.apk | tee analysis/runtime/SHA256.txt
-          /tmp/jadx/bin/jadx --show-bad-code --deobf -d work/decompiled dist/SebastianDownload.apk
+          set +e
+          /tmp/jadx/bin/jadx --show-bad-code --deobf -d work/decompiled dist/SebastianDownload.apk 2>&1 | tee analysis/runtime/jadx.log
+          JADX_STATUS=${PIPESTATUS[0]}
+          set -e
+          echo "$JADX_STATUS" > analysis/runtime/JADX_EXIT_CODE.txt
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -48,6 +52,7 @@ jobs:
           lines=["# Diagnóstico estático do fluxo de download","",
                  "APK analisado: dist/SebastianDownload.apk",
                  "Método: JADX 1.5.2; análise estática, sem executar o app.",
+                 "JADX exit code: "+Path("analysis/runtime/JADX_EXIT_CODE.txt").read_text().strip()+" (erros parciais não impedem o rastreamento).",
                  f"Arquivos Java descompilados: {len(files)}",
                  f"Arquivos com símbolos relevantes: {len(hits)}",""]
           for p,matched in sorted(hits.items(),key=lambda x:(-len(x[1]),str(x[0])))[:100]:
