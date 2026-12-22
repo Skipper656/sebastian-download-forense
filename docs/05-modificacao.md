@@ -1,21 +1,21 @@
 # 05 - Modificacao experimental
 
 ## Alteracoes aplicadas
-```
-1. res/values/strings.xml: app_name -> Sebastian Download
-2. EntitlementsBean.isPremium(): return entitlementId=="premium" -> return true
-3. EntitlementsBean.isValid(): isLifetime||expires>now -> return true
-4. EntitlementDataWrapper.hasEntitlement(): campo -> return true
-```
+
+1. EntitlementsBean.isPremium() - retorna sempre true
+2. EntitlementsBean.isValid() - retorna sempre true
+3. EntitlementDataWrapper.hasEntitlement() - retorna sempre true
+4. resources.arsc - InSaver renomeado para Sebastian Download
 
 ## Diffs
 ```diff
---- work/dec/smali/com/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean.smali
-2271c2271
-<     .locals 2
+--- work/arsc.orig
+--- work/sm_classes/com/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean.smali.orig
+3723c3723
+<     .registers 3
 ---
 >     .locals 1
-2273,2289c2273,2276
+3725,3741c3725,3727
 <     .line 1
 <     iget-object v0, p0, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean;->entitlementId:Ljava/lang/String;
 < 
@@ -35,11 +35,26 @@
 <     .line 9
 ---
 >     # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
->     # Original: return entitlementId == "premium"
->     # Alterado: retorna sempre true
+>     # Original: implementacao removida, retorno forcado para true
 >     const/4 v0, 0x1
-2294,2309c2281
-<     .locals 4
+3743,3757d3728
+<     .line 10
+<     .line 11
+<     .line 12
+<     .line 13
+<     .line 14
+<     .line 15
+<     .line 16
+<     .line 17
+<     .line 18
+<     .line 19
+<     .line 20
+<     .line 21
+<     .line 22
+<     .line 23
+<     .line 24
+3761,3776c3732
+<     .registers 5
 < 
 <     .line 1
 <     invoke-virtual {p0}, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean;->isLifetime()Z
@@ -50,14 +65,14 @@
 <     move-result v0
 < 
 <     .line 5
-<     if-nez v0, :cond_1
+<     if-nez v0, :cond_13
 < 
 <     .line 6
 <     .line 7
 <     iget-wide v0, p0, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean;->expiresDateMs:J
 ---
 >     .locals 1
-2311,2340c2283,2285
+3778,3807c3734,3735
 <     .line 8
 <     .line 9
 <     invoke-static {}, Ljava/lang/System;->currentTimeMillis()J
@@ -72,31 +87,38 @@
 < 
 <     .line 14
 <     .line 15
-<     if-lez v0, :cond_0
+<     if-lez v0, :cond_11
 < 
 <     .line 16
 <     .line 17
-<     goto :goto_0
+<     goto :goto_13
 < 
 <     .line 18
-<     :cond_0
+<     :cond_11
 <     const/4 v0, 0x0
 < 
 <     .line 19
 <     return v0
 < 
 <     .line 20
-<     :cond_1
-<     :goto_0
+<     :cond_13
+<     :goto_13
 ---
 >     # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
->     # Original: isLifetime() || expiresDateMs > now
->     # Alterado: retorna sempre true
-2342,2343d2286
+>     # Original: implementacao removida, retorno forcado para true
+3809,3810d3736
 < 
 <     .line 21
---- work/dec/smali/com/atlasv/android/purchase2/data/entity/entitlement/EntitlementDataWrapper.smali
-2214,2218c2214,2217
+3812,3814d3737
+<     .line 22
+<     .line 23
+<     .line 24
+--- work/sm_classes/com/atlasv/android/purchase2/data/entity/entitlement/EntitlementDataWrapper.smali.orig
+3501c3501
+<     .registers 2
+---
+>     .locals 1
+3503,3507c3503,3505
 <     .line 1
 <     iget-boolean v0, p0, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementDataWrapper;->hasEntitlement:Z
 < 
@@ -104,74 +126,33 @@
 <     .line 3
 ---
 >     # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
->     # Original: return this.hasEntitlement (campo)
->     # Alterado: retorna sempre true
+>     # Original: implementacao removida, retorno forcado para true
 >     const/4 v0, 0x1
---- work/dec/smali/com/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean.smali
-2281c2281
-<     .locals 4
----
->     .locals 1
-2283,2327c2283,2285
-<     .line 1
-<     invoke-virtual {p0}, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean;->isLifetime()Z
-< 
-<     .line 2
-<     .line 3
+3509,3529d3506
 <     .line 4
-<     move-result v0
-< 
 <     .line 5
-<     if-nez v0, :cond_1
-< 
 <     .line 6
 <     .line 7
-<     iget-wide v0, p0, Lcom/atlasv/android/purchase2/data/entity/entitlement/EntitlementsBean;->expiresDateMs:J
-< 
 <     .line 8
 <     .line 9
-<     invoke-static {}, Ljava/lang/System;->currentTimeMillis()J
-< 
 <     .line 10
 <     .line 11
 <     .line 12
-<     move-result-wide v2
-< 
 <     .line 13
-<     cmp-long v0, v0, v2
-< 
 <     .line 14
 <     .line 15
-<     if-lez v0, :cond_0
-< 
 <     .line 16
 <     .line 17
-<     goto :goto_0
-< 
 <     .line 18
-<     :cond_0
-<     const/4 v0, 0x0
-< 
 <     .line 19
-<     return v0
-< 
 <     .line 20
-<     :cond_1
-<     :goto_0
----
->     # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
->     # Original: isLifetime() || expiresDateMs > now
->     # Alterado: retorna sempre true
-2329,2330d2286
-< 
 <     .line 21
---- work/dec/AndroidManifest.xml
+<     .line 22
+<     .line 23
+<     .line 24
 ```
 
 ## Hash do APK experimental
 ```
-(nao gerado)
-total 8
-drwxr-xr-x 2 runner runner 4096 Dec 22 09:11 .
-drwxr-xr-x 8 runner runner 4096 Dec 22 09:11 ..
+1eaa1bae5202aef6783510d35972014c020e74d95d8708a93a154c7a4368808b  dist/SebastianDownload.apk
 ```
