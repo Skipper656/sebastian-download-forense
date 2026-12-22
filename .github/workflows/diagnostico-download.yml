@@ -1,0 +1,87 @@
+name: Diagnostico do fluxo de download
+on:
+  push:
+    branches: ["diagnostico/fluxo-download"]
+    paths:
+      - ".github/workflows/diagnostico-download.yml"
+      - "dist/SebastianDownload.apk"
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar JADX
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/jadx.zip https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          /tmp/jadx/bin/jadx --version
+      - name: Descompilar APK e rastrear fluxo
+        run: |
+          set -euo pipefail
+          test -s dist/SebastianDownload.apk
+          mkdir -p work/decompiled analysis/runtime
+          sha256sum dist/SebastianDownload.apk | tee analysis/runtime/SHA256.txt
+          /tmp/jadx/bin/jadx --show-bad-code --deobf -d work/decompiled dist/SebastianDownload.apk
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path("work/decompiled")
+          out=Path("analysis/runtime/DIAGNOSTICO-FLUXO-DOWNLOAD.md")
+          terms=["InsParserManager","scheduleInsParse","ExtractResult","parse_link_cache",
+                 "ins_parser_config_chain","ins_parse","DownloadActivity","downloadUrl",
+                 "setOnClickListener","parseLink","parseUrl"]
+          files=list(root.rglob("*.java"))
+          hits={}
+          for p in files:
+              try: s=p.read_text(errors="replace")
+              except: continue
+              matched=[t for t in terms if t.lower() in s.lower()]
+              if matched: hits[p]=matched
+          lines=["# Diagnóstico estático do fluxo de download","",
+                 "APK analisado: dist/SebastianDownload.apk",
+                 "Método: JADX 1.5.2; análise estática, sem executar o app.",
+                 f"Arquivos Java descompilados: {len(files)}",
+                 f"Arquivos com símbolos relevantes: {len(hits)}",""]
+          for p,matched in sorted(hits.items(),key=lambda x:(-len(x[1]),str(x[0])))[:100]:
+              s=p.read_text(errors="replace").splitlines()
+              lines += [f"## {p}", "", "Símbolos: "+", ".join(matched), ""]
+              idxs=[]
+              for i,line in enumerate(s):
+                  if any(t.lower() in line.lower() for t in matched):
+                      idxs.extend(range(max(0,i-8),min(len(s),i+18)))
+              chosen=[]
+              for i in sorted(set(idxs)):
+                  chosen.append(f"{i+1}: {s[i]}")
+              lines += ["```java"]+chosen[:260]+["```",""]
+          # Activities e componentes do manifest que tenham relação com URL/download
+          manifest=Path("work/decompiled/resources/AndroidManifest.xml")
+          if manifest.exists():
+              lines += ["## Manifest — componentes e permissões relevantes",""]
+              for i,l in enumerate(manifest.read_text(errors="replace").splitlines(),1):
+                  if re.search(r"activity|service|receiver|INTERNET|WRITE_EXTERNAL|READ_MEDIA|download|browser|share",l,re.I):
+                      lines.append(f"{i}: {l.strip()}")
+          out.write_text("\n".join(lines))
+          print(f"Relatório: {out}; {len(hits)} arquivos relevantes")
+          PY
+      - name: Publicar relatório como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-fluxo-download
+          path: analysis/runtime/
+          retention-days: 14
+      - name: Registrar relatório no branch de diagnóstico
+        run: |
+          set -euo pipefail
+          git config user.name "sebastian-diagnostic-bot"
+          git config user.email "sebastian-diagnostic-bot@users.noreply.github.com"
+          git add analysis/runtime/
+          git commit -m "diagnostico: rastreia fluxo de parsers e download" || exit 0
+          git push origin HEAD:diagnostico/fluxo-download
