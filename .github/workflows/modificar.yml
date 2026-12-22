@@ -18,11 +18,10 @@ permissions:
 env:
   APK_URL: ${{ inputs.apk_url }}
   APK_SHA: ${{ inputs.apk_sha256 }}
-  NOVO_NOME: 'Sebastian Download'
 
 jobs:
   modificar:
-    name: Modificacao experimental e assinatura
+    name: Patch DEX + arsc, recompilar e assinar
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -39,210 +38,175 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work relatorio
-          curl -sL --max-time 300 -o work/original.apk "$APK_URL"
+          curl -sL --max-time 600 -o work/original.apk "$APK_URL"
           ACTUAL=$(sha256sum work/original.apk | cut -d' ' -f1)
           echo "SHA-256 obtido:   $ACTUAL"
           echo "SHA-256 esperado: $APK_SHA"
           test "$ACTUAL" = "$APK_SHA" || { echo "ERRO: hash nao confere"; exit 1; }
           echo "OK: original integro"
-          cp work/original.apk work/original-preservado.apk
-          sha256sum work/original-preservado.apk
+          unzip -t work/original.apk | tail -1
+          ls -la work/original.apk
 
-      - name: Baixar apktool e assinar keystore
+      - name: Ferramentas (apktool, smali, keystore)
         run: |
           set -euo pipefail
           cd work
           curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          curl -sL -o smali.jar https://github.com/baksmali/smali/releases/download/v2.5.2/smali-2.5.2.jar
+          curl -sL -o baksmali.jar https://github.com/baksmali/smali/releases/download/v2.5.2/baksmali-2.5.2.jar
+          ls -la apktool.jar smali.jar baksmali.jar
           keytool -genkeypair -v -keystore sebastian.jks -alias sebastian \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass sebastian2024 -keypass sebastian2024 \
-            -dname "CN=Sebastian Download, OU=Pesquisa Academica, O=Sebastian, L=Lab, ST=Lab, C=BR" 2>&1 | tail -3
-          ls -la sebastian.jks
+            -dname "CN=Sebastian Download, OU=Pesquisa Academica, O=Sebastian, L=Lab, ST=Lab, C=BR" 2>&1 | tail -2
 
-      - name: Descompactar o APK original
+      - name: Extrair APK e desmontar os DEX
         run: |
           set -euo pipefail
           cd work
-          java -Xmx6g -jar apktool.jar d -f original.apk -o dec
-          echo "=== raiz ==="
-          ls dec/
-          echo "=== smali dirs ==="
-          ls -d dec/smali* 2>/dev/null
-
-      - name: 'FASE 2.1 - Renomear app para Sebastian Download'
-        run: |
-          set -euo pipefail
-          cd work
-          echo "=== ANTES ==="
-          grep -n 'name="app_name"' dec/res/values/strings.xml
-          grep -n 'name="insaver_premium"' dec/res/values/strings.xml
-          python3 - <<'PY'
-          import re
-          p = 'dec/res/values/strings.xml'
-          s = open(p, encoding='utf-8').read()
-          # Nome do app e titulo de upgrade -> Sebastian Download
-          s = re.sub(r'(<string name="app_name">)[^<]*(</string>)',
-                     r'\1Sebastian Download\2', s)
-          s = re.sub(r'(<string name="insaver_premium">)[^<]*(</string>)',
-                     r'\1Sebastian Download\2', s)
-          s = re.sub(r'(<string name="get_premium">)[^<]*(</string>)',
-                     r'\1Get Sebastian Download\2', s)
-          open(p, 'w', encoding='utf-8').write(s)
-          print('strings.xml atualizado')
-          PY
-          echo "=== DEPOIS ==="
-          grep -n 'name="app_name"' dec/res/values/strings.xml
-          grep -n 'name="insaver_premium"' dec/res/values/strings.xml
-
-      - name: 'FASE 2.2 - Alterar isPremium() (alteracao minima)'
-        run: |
-          set -euo pipefail
-          cd work
-          F=$(find dec -name 'EntitlementsBean.smali' | head -1)
-          echo "Arquivo alvo: $F"
-          echo "=== ANTES ==="
-          sed -n '/\.method public final isPremium()Z/,/\.end method/p' "$F"
-          cp "$F" "${F}.orig"
-          python3 - "$F" <<'PY'
-          import sys, re
-          p = sys.argv[1]
-          s = open(p, encoding='utf-8').read()
-          pat = re.compile(r'\.method public final isPremium\(\)Z.*?\.end method', re.S)
-          novo = '''.method public final isPremium()Z
-              .locals 1
-
-              # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
-              # Original: return entitlementId == "premium"
-              # Alterado: retorna sempre true
-              const/4 v0, 0x1
-              return v0
-          .end method'''
-          s2, n = pat.subn(novo, s)
-          if n != 1:
-              print('ERRO: substituicoes =', n); sys.exit(1)
-          open(p, 'w', encoding='utf-8').write(s2)
-          print('isPremium() modificado')
-          PY
-          echo "=== DEPOIS ==="
-          sed -n '/\.method public final isPremium()Z/,/\.end method/p' "$F"
-          echo "=== diff ==="
-          diff "${F}.orig" "$F" || true
-
-      - name: 'FASE 2.3 - Alterar isValid() (para nao expirar)'
-        run: |
-          set -euo pipefail
-          cd work
-          F=$(find dec -name 'EntitlementsBean.smali' | head -1)
-          cp "$F" "${F}.orig2"
-          python3 - "$F" <<'PY'
-          import sys, re
-          p = sys.argv[1]
-          s = open(p, encoding='utf-8').read()
-          pat = re.compile(r'\.method public final isValid\(\)Z.*?\.end method', re.S)
-          novo = '''.method public final isValid()Z
-              .locals 1
-
-              # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
-              # Original: isLifetime() || expiresDateMs > now
-              # Alterado: retorna sempre true
-              const/4 v0, 0x1
-              return v0
-          .end method'''
-          s2, n = pat.subn(novo, s)
-          if n != 1:
-              print('ERRO: substituicoes =', n); sys.exit(1)
-          open(p, 'w', encoding='utf-8').write(s2)
-          print('isValid() modificado')
-          PY
-          echo "=== DEPOIS ==="
-          sed -n '/\.method public final isValid()Z/,/\.end method/p' "$F"
-          diff "${F}.orig2" "$F" || true
-
-      - name: 'FASE 2.4 - Alterar hasEntitlement()'
-        run: |
-          set -euo pipefail
-          cd work
-          F=$(find dec -name 'EntitlementDataWrapper.smali' | head -1)
-          echo "Arquivo alvo: $F"
-          cp "$F" "${F}.orig"
-          python3 - "$F" <<'PY'
-          import sys, re
-          p = sys.argv[1]
-          s = open(p, encoding='utf-8').read()
-          pat = re.compile(r'\.method public final hasEntitlement\(\)Z.*?\.end method', re.S)
-          novo = '''.method public final hasEntitlement()Z
-              .locals 1
-
-              # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---
-              # Original: return this.hasEntitlement (campo)
-              # Alterado: retorna sempre true
-              const/4 v0, 0x1
-              return v0
-          .end method'''
-          s2, n = pat.subn(novo, s)
-          if n != 1:
-              print('ERRO: substituicoes =', n); sys.exit(1)
-          open(p, 'w', encoding='utf-8').write(s2)
-          print('hasEntitlement() modificado')
-          PY
-          echo "=== DEPOIS ==="
-          sed -n '/\.method public final hasEntitlement()Z/,/\.end method/p' "$F"
-          diff "${F}.orig" "$F" || true
-
-      - name: 'FASE 2.5 - Verificar sintaxe smali'
-        run: |
-          set -euo pipefail
-          cd work
-          echo "=== contagem de metodos alterados ==="
-          grep -c "MODIFICACAO EXPERIMENTAL" $(find dec -name 'EntitlementsBean.smali' | head -1) || true
-          grep -c "MODIFICACAO EXPERIMENTAL" $(find dec -name 'EntitlementDataWrapper.smali' | head -1) || true
-          echo "=== balanceamento .method/.end method ==="
-          for f in $(find dec -name 'EntitlementsBean.smali' -o -name 'EntitlementDataWrapper.smali'); do
-            M=$(grep -c '^\s*\.method' "$f"); E=$(grep -c '^\s*\.end method' "$f")
-            echo "$f: .method=$M .end_method=$E"
-            test "$M" = "$E" || { echo "ERRO: desbalanceado"; exit 1; }
+          mkdir -p apk
+          cd apk
+          unzip -q ../original.apk
+          ls classes*.dex
+          cd ..
+          # desmonta apenas os DEX que contem as classes alvo
+          for D in apk/classes*.dex; do
+            N=$(basename "$D" .dex)
+            java -Xmx6g -jar baksmali.jar d "$D" -o "sm_$N" 2>/dev/null || true
           done
+          echo "=== dirs smali ==="
+          ls -d sm_* 2>/dev/null
+          echo "=== onde estao as classes alvo ==="
+          grep -rl "isPremium" sm_* --include="EntitlementsBean.smali" 2>/dev/null || true
+          grep -rl "hasEntitlement" sm_* --include="EntitlementDataWrapper.smali" 2>/dev/null || true
 
-      - name: 'FASE 2.6 - Recompilar APK'
+      - name: 'FASE 2.1 - Patch isPremium e isValid'
         run: |
           set -euo pipefail
           cd work
-          java -Xmx6g -jar apktool.jar b dec -o sebastian-unsigned.apk
+          F=$(grep -rl "\.method public final isPremium()Z" sm_* --include="EntitlementsBean.smali" | head -1)
+          test -n "$F" || { echo "ERRO: EntitlementsBean nao encontrada"; exit 1; }
+          echo "Alvo: $F"
+          cp "$F" "$F.orig"
+          python3 - "$F" <<'PY'
+import sys, re
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+
+def patch(src, metodo, corpo):
+    pat = re.compile(r'\.method public final ' + metodo + r'\(\)Z.*?\.end method', re.S)
+    novo = ('.method public final ' + metodo + '()Z\n'
+            '    .locals 1\n\n'
+            '    # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---\n'
+            + corpo +
+            '\n    const/4 v0, 0x1\n    return v0\n.end method')
+    out, n = pat.subn(lambda m: novo, src)
+    if n != 1:
+        print('ERRO: %s substituicoes=%d' % (metodo, n)); sys.exit(1)
+    print('%s(): patch aplicado' % metodo)
+    return out
+
+s = patch(s, 'isPremium',
+          '    # Original: return entitlementId.equals("premium")\n')
+s = patch(s, 'isValid',
+          '    # Original: isLifetime() || expiresDateMs > System.currentTimeMillis()\n')
+open(p, 'w', encoding='utf-8').write(s)
+print('OK: EntitlementsBean patchado')
+PY
+          echo "=== DEPOIS ==="
+          sed -n '/\.method public final isPremium()Z/,/\.end method/p' "$F"
+          sed -n '/\.method public final isValid()Z/,/\.end method/p' "$F"
+
+      - name: 'FASE 2.2 - Patch hasEntitlement'
+        run: |
+          set -euo pipefail
+          cd work
+          F=$(grep -rl "\.method public final hasEntitlement()Z" sm_* --include="EntitlementDataWrapper.smali" | head -1)
+          test -n "$F" || { echo "ERRO: EntitlementDataWrapper nao encontrada"; exit 1; }
+          echo "Alvo: $F"
+          cp "$F" "$F.orig"
+          python3 - "$F" <<'PY'
+import sys, re
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+pat = re.compile(r'\.method public final hasEntitlement\(\)Z.*?\.end method', re.S)
+novo = ('.method public final hasEntitlement()Z\n'
+        '    .locals 1\n\n'
+        '    # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---\n'
+        '    # Original: return this.hasEntitlement (campo)\n'
+        '    const/4 v0, 0x1\n    return v0\n.end method')
+out, n = pat.subn(lambda m: novo, s)
+if n != 1:
+    print('ERRO: substituicoes=%d' % n); sys.exit(1)
+open(p, 'w', encoding='utf-8').write(out)
+print('hasEntitlement(): patch aplicado')
+PY
+          sed -n '/\.method public final hasEntitlement()Z/,/\.end method/p' "$F"
+
+      - name: 'FASE 2.3 - Recompilar DEX alterados'
+        run: |
+          set -euo pipefail
+          cd work
+          for D in sm_classes*; do
+            N=${D#sm_}
+            java -Xmx6g -jar smali.jar a "$D" -o "apk/$N.dex"
+            echo "$N.dex recompilado"
+          done
+          ls -la apk/classes*.dex
+
+      - name: 'FASE 2.4 - Renomear para Sebastian Download (arsc)'
+        run: |
+          set -euo pipefail
+          cd work
+          cp ../scripts/patch_arsc.py . 2>/dev/null || cp "$GITHUB_WORKSPACE/scripts/patch_arsc.py" .
+          cp apk/resources.arsc arsc.orig
+          python3 patch_arsc.py arsc.orig apk/resources.arsc \
+            "InSaver=Sebastian Download" \
+            "Get InSaver Premium=Get Sebastian Download"
+          echo "=== conferindo ==="
+          cp ../scripts/list_arsc.py . 2>/dev/null || cp "$GITHUB_WORKSPACE/scripts/list_arsc.py" .
+          python3 list_arsc.py apk/resources.arsc "insaver" | head -5 || true
+          echo "(vazio acima = nenhum InSaver restante)"
+
+      - name: 'FASE 2.5 - Remover assinatura antiga e reempacotar'
+        run: |
+          set -euo pipefail
+          cd work/apk
+          rm -rf META-INF/*.RSA META-INF/*.SF META-INF/*.MF 2>/dev/null || true
+          rm -f ../sebastian-unsigned.apk
+          zip -qr -X ../sebastian-unsigned.apk . -x "META-INF/*"
+          cd ..
           ls -la sebastian-unsigned.apk
 
-      - name: 'FASE 2.7 - Alinhar e assinar'
+      - name: 'FASE 2.6 - Alinhar e assinar'
         run: |
           set -euo pipefail
           cd work
           BT=$ANDROID_HOME/build-tools/34.0.0
-          ls $BT/zipalign $BT/apksigner
           $BT/zipalign -f -p 4 sebastian-unsigned.apk sebastian-aligned.apk
           $BT/apksigner sign --ks sebastian.jks --ks-pass pass:sebastian2024 \
             --key-pass pass:sebastian2024 --ks-key-alias sebastian \
             --out sebastian-download.apk sebastian-aligned.apk
           $BT/apksigner verify --print-certs sebastian-download.apk
-          ls -la sebastian-download.apk
           sha256sum sebastian-download.apk
+          ls -la sebastian-download.apk
 
-      - name: 'FASE 2.8 - Validar APK final'
+      - name: 'FASE 2.7 - Validar APK final'
         run: |
           set -euo pipefail
           cd work
           echo "=== integridade zip ==="
-          unzip -t sebastian-download.apk | tail -2
-          echo "=== DEX preservados ==="
+          unzip -t sebastian-download.apk | tail -1
+          echo "=== DEX presentes ==="
           unzip -l sebastian-download.apk | grep -cE 'classes[0-9]*\.dex'
-          echo "=== total arquivos ==="
+          echo "=== total de arquivos ==="
           unzip -l sebastian-download.apk | tail -1
-          echo "=== nome do app no resources ==="
-          unzip -p sebastian-download.apk resources.arsc > /tmp/r.arsc
-          strings /tmp/r.arsc | grep -i "sebastian" | head -5
-          echo "=== isPremium alterado presente no DEX? ==="
-          unzip -o -q sebastian-download.apk 'classes*.dex' -d dexcheck
-          for d in dexcheck/*.dex; do
-            if strings "$d" | grep -q "MODIFICACAO"; then echo "marcador em $d"; fi
-          done
-          echo "OK"
+          echo "=== nome no arsc ==="
+          unzip -p sebastian-download.apk resources.arsc > chk.arsc
+          python3 list_arsc.py chk.arsc "sebastian" | head -3
+          echo "=== marcador do patch presente no DEX? ==="
+          mkdir -p dexchk && unzip -o -q sebastian-download.apk 'classes*.dex' -d dexchk
+          grep -l "MODIFICACAO EXPERIMENTAL" dexchk/*.dex 2>/dev/null || echo "(comentario nao vai pro dex - normal)"
 
       - name: Publicar APK e relatorio
         if: always()
@@ -259,26 +223,23 @@ jobs:
             echo "# 05 - Modificacao experimental"
             echo
             echo "## Alteracoes aplicadas"
-            echo '```'
-            echo "1. res/values/strings.xml: app_name -> Sebastian Download"
-            echo "2. EntitlementsBean.isPremium(): return entitlementId==\"premium\" -> return true"
-            echo "3. EntitlementsBean.isValid(): isLifetime||expires>now -> return true"
-            echo "4. EntitlementDataWrapper.hasEntitlement(): campo -> return true"
-            echo '```'
+            echo
+            echo "1. \`EntitlementsBean.isPremium()\` -> retorna sempre true"
+            echo "2. \`EntitlementsBean.isValid()\` -> retorna sempre true"
+            echo "3. \`EntitlementDataWrapper.hasEntitlement()\` -> retorna sempre true"
+            echo "4. \`resources.arsc\` -> InSaver renomeado para Sebastian Download"
             echo
             echo "## Diffs"
             echo '```diff'
-            for f in $(find work/dec -name '*.orig' -o -name '*.orig2' 2>/dev/null); do
-              base=${f%.orig}; base=${base%.orig2}
-              echo "--- $base"
-              diff "$f" "$base" 2>/dev/null || true
+            for f in $(find work -name '*.orig' 2>/dev/null); do
+              echo "--- $f"
+              diff "$f" "${f%.orig}" 2>/dev/null || true
             done
             echo '```'
             echo
             echo "## Hash do APK experimental"
             echo '```'
             cat dist/SHA256.txt 2>/dev/null || echo "(nao gerado)"
-            ls -la dist/ 2>/dev/null || true
             echo '```'
           } > docs/05-modificacao.md
           git add -A docs/ dist/ || true
@@ -290,6 +251,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sebastian-download-apk
-          path: work/sebastian-download.apk
+          path: |
+            work/sebastian-download.apk
+            dist/SHA256.txt
           if-no-files-found: warn
           retention-days: 90
