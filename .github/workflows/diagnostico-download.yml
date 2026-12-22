@@ -1,4 +1,7 @@
 name: Diagnostico do fluxo de download
+concurrency:
+  group: diagnostico-download
+  cancel-in-progress: true
 on:
   push:
     branches: ["diagnostico/fluxo-download"]
@@ -30,7 +33,7 @@ jobs:
           mkdir -p work/decompiled analysis/runtime
           sha256sum dist/SebastianDownload.apk | tee analysis/runtime/SHA256.txt
           set +e
-          /tmp/jadx/bin/jadx --show-bad-code --deobf -d work/decompiled dist/SebastianDownload.apk 2>&1 | tee analysis/runtime/jadx.log
+          timeout 240s /tmp/jadx/bin/jadx --threads-count 4 --show-bad-code --deobf -d work/decompiled dist/SebastianDownload.apk 2>&1 | tee analysis/runtime/jadx.log
           JADX_STATUS=${PIPESTATUS[0]}
           set -e
           echo "$JADX_STATUS" > analysis/runtime/JADX_EXIT_CODE.txt
