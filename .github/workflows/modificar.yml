@@ -21,7 +21,7 @@ env:
 
 jobs:
   modificar:
-    name: Patch DEX + arsc, recompilar e assinar
+    name: Patch DEX e arsc, recompilar e assinar
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -37,7 +37,7 @@ jobs:
       - name: Baixar APK original e validar SHA-256
         run: |
           set -euo pipefail
-          mkdir -p work relatorio
+          mkdir -p work relatorio dist
           curl -sL --max-time 600 -o work/original.apk "$APK_URL"
           ACTUAL=$(sha256sum work/original.apk | cut -d' ' -f1)
           echo "SHA-256 obtido:   $ACTUAL"
@@ -55,10 +55,7 @@ jobs:
           curl -sL -o smali.jar https://github.com/baksmali/smali/releases/download/v2.5.2/smali-2.5.2.jar
           curl -sL -o baksmali.jar https://github.com/baksmali/smali/releases/download/v2.5.2/baksmali-2.5.2.jar
           ls -la apktool.jar smali.jar baksmali.jar
-          keytool -genkeypair -v -keystore sebastian.jks -alias sebastian \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass sebastian2024 -keypass sebastian2024 \
-            -dname "CN=Sebastian Download, OU=Pesquisa Academica, O=Sebastian, L=Lab, ST=Lab, C=BR" 2>&1 | tail -2
+          keytool -genkeypair -v -keystore sebastian.jks -alias sebastian -keyalg RSA -keysize 2048 -validity 10000 -storepass sebastian2024 -keypass sebastian2024 -dname "CN=Sebastian Download, OU=Pesquisa Academica, O=Sebastian, L=Lab, ST=Lab, C=BR" 2>&1 | tail -2
 
       - name: Extrair APK e desmontar os DEX
         run: |
@@ -69,16 +66,15 @@ jobs:
           unzip -q ../original.apk
           ls classes*.dex
           cd ..
-          # desmonta apenas os DEX que contem as classes alvo
           for D in apk/classes*.dex; do
             N=$(basename "$D" .dex)
-            java -Xmx6g -jar baksmali.jar d "$D" -o "sm_$N" 2>/dev/null || true
+            java -Xmx6g -jar baksmali.jar d "$D" -o "sm_$N" || echo "falha ao desmontar $D"
           done
           echo "=== dirs smali ==="
-          ls -d sm_* 2>/dev/null
-          echo "=== onde estao as classes alvo ==="
-          grep -rl "isPremium" sm_* --include="EntitlementsBean.smali" 2>/dev/null || true
-          grep -rl "hasEntitlement" sm_* --include="EntitlementDataWrapper.smali" 2>/dev/null || true
+          ls -d sm_* 2>/dev/null || true
+          echo "=== localizacao das classes alvo ==="
+          grep -rl "isPremium" sm_* --include="EntitlementsBean.smali" || true
+          grep -rl "hasEntitlement" sm_* --include="EntitlementDataWrapper.smali" || true
 
       - name: 'FASE 2.1 - Patch isPremium e isValid'
         run: |
@@ -88,31 +84,7 @@ jobs:
           test -n "$F" || { echo "ERRO: EntitlementsBean nao encontrada"; exit 1; }
           echo "Alvo: $F"
           cp "$F" "$F.orig"
-          python3 - "$F" <<'PY'
-import sys, re
-p = sys.argv[1]
-s = open(p, encoding='utf-8').read()
-
-def patch(src, metodo, corpo):
-    pat = re.compile(r'\.method public final ' + metodo + r'\(\)Z.*?\.end method', re.S)
-    novo = ('.method public final ' + metodo + '()Z\n'
-            '    .locals 1\n\n'
-            '    # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---\n'
-            + corpo +
-            '\n    const/4 v0, 0x1\n    return v0\n.end method')
-    out, n = pat.subn(lambda m: novo, src)
-    if n != 1:
-        print('ERRO: %s substituicoes=%d' % (metodo, n)); sys.exit(1)
-    print('%s(): patch aplicado' % metodo)
-    return out
-
-s = patch(s, 'isPremium',
-          '    # Original: return entitlementId.equals("premium")\n')
-s = patch(s, 'isValid',
-          '    # Original: isLifetime() || expiresDateMs > System.currentTimeMillis()\n')
-open(p, 'w', encoding='utf-8').write(s)
-print('OK: EntitlementsBean patchado')
-PY
+          python3 "$GITHUB_WORKSPACE/scripts/patch_smali.py" "$F" isPremium isValid
           echo "=== DEPOIS ==="
           sed -n '/\.method public final isPremium()Z/,/\.end method/p' "$F"
           sed -n '/\.method public final isValid()Z/,/\.end method/p' "$F"
@@ -125,22 +97,8 @@ PY
           test -n "$F" || { echo "ERRO: EntitlementDataWrapper nao encontrada"; exit 1; }
           echo "Alvo: $F"
           cp "$F" "$F.orig"
-          python3 - "$F" <<'PY'
-import sys, re
-p = sys.argv[1]
-s = open(p, encoding='utf-8').read()
-pat = re.compile(r'\.method public final hasEntitlement\(\)Z.*?\.end method', re.S)
-novo = ('.method public final hasEntitlement()Z\n'
-        '    .locals 1\n\n'
-        '    # --- MODIFICACAO EXPERIMENTAL (pesquisa academica) ---\n'
-        '    # Original: return this.hasEntitlement (campo)\n'
-        '    const/4 v0, 0x1\n    return v0\n.end method')
-out, n = pat.subn(lambda m: novo, s)
-if n != 1:
-    print('ERRO: substituicoes=%d' % n); sys.exit(1)
-open(p, 'w', encoding='utf-8').write(out)
-print('hasEntitlement(): patch aplicado')
-PY
+          python3 "$GITHUB_WORKSPACE/scripts/patch_smali.py" "$F" hasEntitlement
+          echo "=== DEPOIS ==="
           sed -n '/\.method public final hasEntitlement()Z/,/\.end method/p' "$F"
 
       - name: 'FASE 2.3 - Recompilar DEX alterados'
@@ -154,27 +112,25 @@ PY
           done
           ls -la apk/classes*.dex
 
-      - name: 'FASE 2.4 - Renomear para Sebastian Download (arsc)'
+      - name: 'FASE 2.4 - Renomear para Sebastian Download no arsc'
         run: |
           set -euo pipefail
           cd work
-          cp ../scripts/patch_arsc.py . 2>/dev/null || cp "$GITHUB_WORKSPACE/scripts/patch_arsc.py" .
           cp apk/resources.arsc arsc.orig
-          python3 patch_arsc.py arsc.orig apk/resources.arsc \
-            "InSaver=Sebastian Download" \
-            "Get InSaver Premium=Get Sebastian Download"
-          echo "=== conferindo ==="
-          cp ../scripts/list_arsc.py . 2>/dev/null || cp "$GITHUB_WORKSPACE/scripts/list_arsc.py" .
-          python3 list_arsc.py apk/resources.arsc "insaver" | head -5 || true
-          echo "(vazio acima = nenhum InSaver restante)"
+          python3 "$GITHUB_WORKSPACE/scripts/patch_arsc.py" arsc.orig apk/resources.arsc "InSaver=Sebastian Download" "Get InSaver Premium=Get Sebastian Download"
+          echo "=== conferindo que nao sobrou InSaver ==="
+          python3 "$GITHUB_WORKSPACE/scripts/list_arsc.py" apk/resources.arsc "insaver" | head -5 || true
+          echo "=== confirmando Sebastian Download ==="
+          python3 "$GITHUB_WORKSPACE/scripts/list_arsc.py" apk/resources.arsc "sebastian" | head -5
 
       - name: 'FASE 2.5 - Remover assinatura antiga e reempacotar'
         run: |
           set -euo pipefail
           cd work/apk
-          rm -rf META-INF/*.RSA META-INF/*.SF META-INF/*.MF 2>/dev/null || true
+          rm -rf META-INF
+          mkdir -p META-INF
           rm -f ../sebastian-unsigned.apk
-          zip -qr -X ../sebastian-unsigned.apk . -x "META-INF/*"
+          zip -qr -X ../sebastian-unsigned.apk .
           cd ..
           ls -la sebastian-unsigned.apk
 
@@ -184,9 +140,7 @@ PY
           cd work
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 sebastian-unsigned.apk sebastian-aligned.apk
-          $BT/apksigner sign --ks sebastian.jks --ks-pass pass:sebastian2024 \
-            --key-pass pass:sebastian2024 --ks-key-alias sebastian \
-            --out sebastian-download.apk sebastian-aligned.apk
+          $BT/apksigner sign --ks sebastian.jks --ks-pass pass:sebastian2024 --key-pass pass:sebastian2024 --ks-key-alias sebastian --out sebastian-download.apk sebastian-aligned.apk
           $BT/apksigner verify --print-certs sebastian-download.apk
           sha256sum sebastian-download.apk
           ls -la sebastian-download.apk
@@ -203,10 +157,9 @@ PY
           unzip -l sebastian-download.apk | tail -1
           echo "=== nome no arsc ==="
           unzip -p sebastian-download.apk resources.arsc > chk.arsc
-          python3 list_arsc.py chk.arsc "sebastian" | head -3
-          echo "=== marcador do patch presente no DEX? ==="
-          mkdir -p dexchk && unzip -o -q sebastian-download.apk 'classes*.dex' -d dexchk
-          grep -l "MODIFICACAO EXPERIMENTAL" dexchk/*.dex 2>/dev/null || echo "(comentario nao vai pro dex - normal)"
+          python3 "$GITHUB_WORKSPACE/scripts/list_arsc.py" chk.arsc "sebastian" | head -3
+          echo "=== classes alvo presentes ==="
+          unzip -l sebastian-download.apk | grep -E "classes[0-9]*\.dex" | head -10
 
       - name: Publicar APK e relatorio
         if: always()
@@ -224,10 +177,10 @@ PY
             echo
             echo "## Alteracoes aplicadas"
             echo
-            echo "1. \`EntitlementsBean.isPremium()\` -> retorna sempre true"
-            echo "2. \`EntitlementsBean.isValid()\` -> retorna sempre true"
-            echo "3. \`EntitlementDataWrapper.hasEntitlement()\` -> retorna sempre true"
-            echo "4. \`resources.arsc\` -> InSaver renomeado para Sebastian Download"
+            echo "1. EntitlementsBean.isPremium() - retorna sempre true"
+            echo "2. EntitlementsBean.isValid() - retorna sempre true"
+            echo "3. EntitlementDataWrapper.hasEntitlement() - retorna sempre true"
+            echo "4. resources.arsc - InSaver renomeado para Sebastian Download"
             echo
             echo "## Diffs"
             echo '```diff'
