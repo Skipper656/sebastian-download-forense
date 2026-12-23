@@ -1,0 +1,47 @@
+name: Publicar APK da release
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'apk-download/InstaSavePremium.apk.b64'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Decodificar APK
+        run: |
+          set -euo pipefail
+          base64 -d apk-download/InstaSavePremium.apk.b64 > InstaSavePremium.apk
+          ls -la InstaSavePremium.apk
+          ACTUAL=$(sha256sum InstaSavePremium.apk | cut -d' ' -f1 | tr 'a-f' 'A-F')
+          EXPECTED=8631F66CB6075E14FF0A97F680EE0C38CE5A3A35A21AB00DC6654E43FA7544F9
+          echo "esperado: $EXPECTED"
+          echo "obtido:   $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "ERRO: SHA-256 do APK nao confere"; exit 1
+          fi
+          echo "OK: APK integro"
+
+      - name: Verificar assinatura
+        run: |
+          set -euo pipefail
+          BT=$(ls -d $ANDROID_HOME/build-tools/* 2>/dev/null | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --print-certs InstaSavePremium.apk 2>&1 | grep -E "Signer #1 certificate (DN|SHA-256)"
+
+      - name: Anexar a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-premium
+          files: InstaSavePremium.apk
+          fail_on_unmatched_files: true
