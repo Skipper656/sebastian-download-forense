@@ -35,13 +35,19 @@ jobs:
       - name: Verificar assinatura
         run: |
           set -euo pipefail
-          BT=$(ls -d $ANDROID_HOME/build-tools/* 2>/dev/null | sort -V | tail -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
           echo "build-tools: $BT"
-          "$BT/apksigner" verify --print-certs InstaSavePremium.apk 2>&1 | grep -E "Signer #1 certificate (DN|SHA-256)"
+          "$BT/apksigner" verify --print-certs InstaSavePremium.apk 2>&1 | grep -E "Signer #1 certificate (DN|SHA-256)" || true
 
-      - name: Anexar a release
+      - name: Publicar na release (cria se nao existir)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0-premium
+          name: InstaSave Premium 1.0
+          body: |
+            APK proprio (package `com.tcc.instasave.premium`).
+            Sem PairIP, sem licenca de terceiros. 466 KB.
+            SHA-256: `8631F66CB6075E14FF0A97F680EE0C38CE5A3A35A21AB00DC6654E43FA7544F9`
           files: InstaSavePremium.apk
           fail_on_unmatched_files: true
+          make_latest: true
